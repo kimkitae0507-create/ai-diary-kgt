@@ -9,8 +9,15 @@ export default function Home() {
   const [analysisResult, setAnalysisResult] = useState("");
   const [diaryTitle, setDiaryTitle] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [mounted, setMounted] = useState(false);
+
+  // 일기 목록 관련 상태
+  const [isListOpen, setIsListOpen] = useState(false);
+  const [diaryList, setDiaryList] = useState<any[]>([]);
+  const [isLoadingList, setIsLoadingList] = useState(false);
+  const [selectedDateDisplay, setSelectedDateDisplay] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -84,11 +91,102 @@ export default function Home() {
       setSentiment(null);
       setAnalysisResult("");
       setDiaryTitle("");
+      setSelectedDateDisplay(null);
     }
   };
 
-  const handleSave = () => {
-    alert("일기가 안전하게 저장되었습니다! (데모 버전: 실제 데이터베이스 연동은 추후 진행 예정)");
+  const fetchDiaryList = async () => {
+    setIsLoadingList(true);
+    setIsListOpen(true);
+    try {
+      const response = await fetch(process.env.NEXT_PUBLIC_APPS_SCRIPT_URL || "", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ action: "FETCH" }),
+      });
+      const result = await response.json();
+      if (result.result === "success") {
+        setDiaryList(result.data);
+      }
+    } catch (error) {
+      console.error("Fetch list failed:", error);
+    } finally {
+      setIsLoadingList(false);
+    }
+  };
+
+  const handleDelete = async (e: React.MouseEvent, id: number) => {
+    e.stopPropagation();
+    if (!confirm("이 일기를 정말 삭제하시겠습니까?")) return;
+
+    try {
+      const response = await fetch(process.env.NEXT_PUBLIC_APPS_SCRIPT_URL || "", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ action: "DELETE", id }),
+      });
+      const result = await response.json();
+      if (result.result === "success") {
+        setDiaryList(diaryList.filter(item => item.id !== id));
+      }
+    } catch (error) {
+      console.error("Delete failed:", error);
+    }
+  };
+
+  const selectDiary = (item: any) => {
+    setDiary(item.diary);
+    setSelectedDateDisplay(item.datetime);
+    setSentiment(null);
+    setAnalysisResult("");
+    setDiaryTitle("");
+    setIsListOpen(false);
+  };
+
+  const handleSave = async () => {
+    if (!diary.trim() || !analysisResult) return;
+    
+    setIsSaving(true);
+    const url = process.env.NEXT_PUBLIC_APPS_SCRIPT_URL || "";
+    
+    if (url.includes("AKfycbz_E_I29U19K0F99K1D1E1E1E1E1E1E")) {
+      alert("환경 변수에 구글 앱스 스크립트 웹 앱 URL을 먼저 등록해 주세요! (현재 플레이스홀더 URL입니다)");
+      setIsSaving(false);
+      return;
+    }
+
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        mode: "cors", // 명시적으로 CORS 설정
+        redirect: "follow", // 구글 리다이렉션을 따라가도록 설정
+        headers: {
+          "Content-Type": "text/plain",
+        },
+        body: JSON.stringify({
+          action: "SAVE",
+          datetime: currentTime.toLocaleString("ko-KR"),
+          diary: diary
+        }),
+      });
+
+      const result = await response.json();
+      if (result.result === "success") {
+        alert("일기가 구글 시트에 안전하게 저장되었습니다!");
+        // 초기 화면으로 리셋
+        setDiary("");
+        setSentiment(null);
+        setAnalysisResult("");
+        setSelectedDateDisplay(null);
+      } else {
+        throw new Error(result.error || "Unknown error occurred");
+      }
+    } catch (error) {
+      console.error("Save failed:", error);
+      alert("저장 중 오류가 발생했습니다. Apps Script 설정을 확인해 주세요.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const emojis = [
@@ -105,13 +203,18 @@ export default function Home() {
       <header className="mx-auto flex max-w-4xl flex-col gap-1 py-8">
         <div className="flex items-start justify-between">
           <div>
-            <h1 className="text-5xl font-extrabold tracking-tight text-[#2d3a5e] mb-2">{dateStr}</h1>
+            <h1 className="text-5xl font-extrabold tracking-tight text-[#2d3a5e] mb-2">
+              {selectedDateDisplay ? selectedDateDisplay.split(". ")[1] + "월 " + selectedDateDisplay.split(". ")[2] + "일" : dateStr}
+            </h1>
             <p className="text-lg font-medium text-slate-500">
-              {dayStr} • {timeStr}
+              {selectedDateDisplay ? selectedDateDisplay.split(" ")[selectedDateDisplay.split(" ").length - 2] : dayStr} • {selectedDateDisplay ? selectedDateDisplay.split(" ").slice(-2).join(" ") : timeStr}
             </p>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <button className="flex items-center gap-2 rounded-2xl bg-white px-5 py-2.5 text-sm font-semibold text-[#5c6ac4] shadow-sm transition-all hover:bg-slate-50 border border-slate-100">
+            <button 
+              onClick={fetchDiaryList}
+              className="flex items-center gap-2 rounded-2xl bg-white px-5 py-2.5 text-sm font-semibold text-[#5c6ac4] shadow-sm transition-all hover:bg-slate-50 border border-slate-100"
+            >
               <span className="text-lg">📖</span> 일기 목록
             </button>
             <h2 className="mt-4 text-2xl font-bold text-[#2d3a5e]">오늘의 일기 회고</h2>
@@ -205,14 +308,23 @@ export default function Home() {
           </button>
           <button
             onClick={handleSave}
-            disabled={!diary.trim() || !analysisResult}
+            disabled={!diary.trim() || !analysisResult || isSaving}
             className={`flex items-center gap-2 px-10 py-3 rounded-2xl font-bold shadow-md transition-all active:scale-95 ${
-              !diary.trim() || !analysisResult
+              !diary.trim() || !analysisResult || isSaving
                 ? "bg-slate-200 text-slate-400 cursor-not-allowed"
                 : "bg-[#2d3a5e] text-white hover:bg-[#1e2746]"
             }`}
           >
-            <span>💾</span> 저장하기
+            {isSaving ? (
+              <>
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+                저장 중...
+              </>
+            ) : (
+              <>
+                <span>💾</span> 저장하기
+              </>
+            )}
           </button>
         </div>
       </main>
@@ -221,6 +333,59 @@ export default function Home() {
       <footer className="mx-auto mt-12 max-w-4xl text-center text-slate-400">
         <p className="text-sm">gemini-3.1-flash-lite-preview 모델을 통해 당신의 마음을 읽어드립니다.</p>
       </footer>
+      {/* Diary List Modal */}
+      {isListOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="relative w-full max-w-2xl max-h-[80vh] overflow-hidden rounded-[2.5rem] bg-[#f8faff] shadow-2xl flex flex-col">
+            <div className="p-6 border-b bg-white flex items-center justify-between">
+              <h2 className="text-2xl font-bold text-[#2d3a5e]">과거 일기 기록</h2>
+              <button 
+                onClick={() => setIsListOpen(false)}
+                className="p-2 rounded-full hover:bg-slate-100 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {isLoadingList ? (
+                <div className="flex flex-col items-center justify-center py-20 gap-4">
+                  <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#8b5cf6] border-t-transparent" />
+                  <p className="font-medium text-slate-500">기록을 불러오고 있어요...</p>
+                </div>
+              ) : diaryList.length === 0 ? (
+                <div className="text-center py-20 text-slate-400">
+                   <p className="text-5xl mb-4">📭</p>
+                   <p>아직 저장된 일기가 없습니다.</p>
+                </div>
+              ) : (
+                diaryList.map((item) => (
+                  <div 
+                    key={item.id}
+                    onClick={() => selectDiary(item)}
+                    className="group relative bg-white p-5 rounded-3xl border border-slate-100 shadow-sm hover:shadow-md hover:border-[#8b5cf6]/30 transition-all cursor-pointer"
+                  >
+                    <div className="flex justify-between items-start mb-2">
+                      <span className="text-xs font-bold text-[#8b5cf6] bg-[#8b5cf6]/10 px-3 py-1 rounded-full">
+                        {item.datetime}
+                      </span>
+                      <button 
+                        onClick={(e) => handleDelete(e, item.id)}
+                        className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-300 hover:text-red-500 transition-all"
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                    <p className="text-slate-600 line-clamp-2 leading-relaxed">
+                      {item.diary}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
